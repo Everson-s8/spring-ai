@@ -426,21 +426,24 @@ public final class OpenAiChatModel implements ChatModel {
 				responses.add(deltaResponse);
 			}
 			if (ChunkMerger.toolCallsDone(chunk)) {
-				responses.add(mergeToolCallChunks(toolCallChunks, request, streamAccumulator));
+				responses.add(mergeToolCallChunks(toolCallChunks, request, streamAccumulator, false));
 			}
 			return responses;
 		})
-			// A stream that ends inside a tool call, for instance on finish reason
-			// "length", still yields the merged tool call chunks.
 			.concatWith(Flux.defer(() -> toolCallChunks.isEmpty() ? Flux.empty()
-					: Flux.just(mergeToolCallChunks(toolCallChunks, request, streamAccumulator))));
+					: Flux.just(mergeToolCallChunks(toolCallChunks, request, streamAccumulator, true))));
 	}
 
 	private ChatResponse mergeToolCallChunks(List<ChatCompletionChunk> toolCallChunks,
-			ChatCompletionCreateParams request, StreamAccumulator streamAccumulator) {
-		ChatCompletion merged = ChunkMerger.chunkToChatCompletion(ChunkMerger.mergeChunks(toolCallChunks));
+			ChatCompletionCreateParams request, StreamAccumulator streamAccumulator, boolean endOfStream) {
+		ChatCompletionChunk merged = ChunkMerger.mergeChunks(toolCallChunks);
 		toolCallChunks.clear();
-		return toStreamedChatResponse(merged, request, streamAccumulator);
+		// Preserve explicit finish reasons such as "length", but never infer completion from EOF.
+		if (endOfStream && merged.choices().stream().anyMatch(choice -> choice.finishReason().isEmpty()
+				&& choice.delta().toolCalls().filter(calls -> !calls.isEmpty()).isPresent())) {
+			throw new IllegalStateException("Incomplete OpenAI stream: tool call ended without a finish reason");
+		}
+		return toStreamedChatResponse(ChunkMerger.chunkToChatCompletion(merged), request, streamAccumulator);
 	}
 
 	/**

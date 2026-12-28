@@ -50,6 +50,8 @@ import com.openai.services.blocking.ChatService;
 import com.openai.services.blocking.chat.ChatCompletionService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Flux;
@@ -74,6 +76,7 @@ import org.springframework.ai.content.Media;
 import org.springframework.util.MimeTypeUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -654,6 +657,26 @@ class OpenAiChatModelMessagePartsTests {
 		assertThat(merged.getResults().get(1).getOutput().getParts()).containsExactly(StreamingParts.complete(
 				ToolCallPart.of(new AssistantMessage.ToolCall("call_b", "function", "getTime", "{\"tz\":\"CET\"}")),
 				1));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "", "{\"city\":", "{\"city\":\"Paris\"}" })
+	void streamingToolCallWithoutFinishReasonFails(String arguments) {
+		ChatCompletionChunk chunk = streamingChunk(
+				delta -> delta.toolCalls(List.of(toolCallDelta("call_1", "getWeather", arguments))), null);
+
+		assertThatThrownBy(() -> streamResponses(List.of(chunk)).blockLast()).isInstanceOf(IllegalStateException.class)
+			.hasMessageContaining("without a finish reason");
+	}
+
+	@Test
+	void streamingToolCallPreservesLengthFinishReason() {
+		ChatCompletionChunk chunk = streamingChunk(
+				delta -> delta.toolCalls(List.of(toolCallDelta("call_1", "getWeather", "{\"city\":"))),
+				ChatCompletionChunk.Choice.FinishReason.LENGTH);
+
+		assertThat(streamResponses(List.of(chunk)).blockLast().getResult().getMetadata().getFinishReason())
+			.isEqualTo("LENGTH");
 	}
 
 	@Test
